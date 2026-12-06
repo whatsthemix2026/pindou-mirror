@@ -12,7 +12,8 @@
   N / P     下一個 / 上一個濾鏡
   A         濾鏡自動輪播開關（預設關，固定原色）
   H         顯示 / 隱藏操作說明
-  U         輸入照片上傳密語（拍完沒有 QR code 時用）
+  U         輸入照片上傳密語（輸入完接著調整 QR 位置）
+  O         調整 QR code 的位置和大小（方向鍵／WASD 移動、+ / - 大小、Enter 儲存、Esc 取消）
 
 濾鏡：原色、黑白、粉彩、霓虹、五種人格色。每個濾鏡都只用真實拼豆色號中的一組，
 畫面永遠是「真的拼得出來」的拼豆圖。人格色取自五隻像素角色 GIF 的主要顏色。
@@ -59,7 +60,8 @@ def app_dir():
 
 SETTINGS = os.path.join(app_dir(), "pindou_settings.json")
 DEFAULTS = {"cols": 40, "brand": 0, "mirror": True, "rotate": 0, "camera": 0, "fullscreen": True, "boost": True,
-            "filter": 0, "auto": False}
+            "filter": 0, "auto": False,
+            "qr_x": 0.04, "qr_y": None, "qr_s": 0.30}   # QR 左上角（9:16 版面寬／高的比例；qr_y=None＝貼齊下方）與大小（版面寬的比例）
 AUTO_SECONDS = 30
 # 可切換的濾鏡（N / P）。11/26 客戶：不再自動輪播，每次開啟固定用第一個（原色）
 ROTATION = ["原色", "浪漫曇阿鵝", "沙漠好奇浣熊"]
@@ -70,6 +72,14 @@ BG_FILE = os.path.join("assets", "cover_bg.png")
 BG_SPLIT = 0.608           # 圖片上方 60.8% 是天空、下面是海（同網站 .cover-sky / .cover-sea）
 BG_ZOOM, BG_DRIFT = 1.06, 0.022     # 放大 6%，左右各飄 2.2%
 BG_PERIOD = (16.0, 12.0)            # 天空、海飄一趟的秒數（海反方向）
+# 裝飾（12/6 客戶：UntitledArtwork1.gif，tools/make_deco.py 拆成左上冰淇淋＋星星、右下泡泡兩塊）
+DECO_FILES = ("deco_l.png", "deco_r.png", "deco.json")
+DECO_SCALE = 1 / 540       # 一個原始像素 = 版面寬 / 540（1080 寬時是 2×2）
+DECO_R_ZOOM = 1.5          # 右下泡泡再放大一點
+# 方向鍵（waitKeyEx 的值：Windows／Mac／Linux）
+KEY_LEFT, KEY_RIGHT = {2424832, 63234, 65361}, {2555904, 63235, 65363}
+KEY_UP, KEY_DOWN = {2490368, 63232, 65362}, {2621440, 63233, 65364}
+KEY_ENTER = {13, 10, 3}
 # 拼豆窗格在 9:16 版面中的位置（沿用原本外框的窗格比例）
 WIN_RECT = (0.16875, 0.09507, 0.834375, 0.913732)
 
@@ -197,6 +207,43 @@ def draw_background(img, bg, t):
         dx = int(round(sign * (e * 2 - 1) * BG_DRIFT * W))
         x = max(0, min(BW - W, ox + dx))
         img[y0:y1] = big[oy + y0:oy + y1, x:x + W]
+
+
+# ---------- 裝飾（會動的冰淇淋、星星、泡泡） ----------
+
+def load_deco():
+    """回傳 {"l": [BGRA 每一格], "r": [...], "meta": {...}}；檔案不在就回傳 None"""
+    paths = [os.path.join(res_dir(), "assets", n) for n in DECO_FILES]
+    if not all(os.path.exists(p) for p in paths):
+        return None
+    from PIL import Image
+    meta = json.load(open(paths[2], encoding="utf-8"))
+    out = {"meta": meta}
+    for name, p in zip("lr", paths[:2]):
+        sheet = np.array(Image.open(p).convert("RGBA"))[..., [2, 1, 0, 3]]
+        w = meta[name]["w"]
+        out[name] = [sheet[:, i * w:(i + 1) * w].copy() for i in range(meta["frames"])]
+    return out
+
+
+_deco_cache = {}
+
+def draw_deco(img, deco, fw, wx, wy, ww, wh, t):
+    """冰淇淋中心對齊拼豆窗格左上角、星星沿著上緣；泡泡貼在窗格右下角"""
+    k = fw * DECO_SCALE
+    key = (round(k, 4),)
+    if key not in _deco_cache:
+        _deco_cache.clear()
+        _deco_cache[key] = {n: [cv2.resize(f, (max(1, round(f.shape[1] * z)), max(1, round(f.shape[0] * z))),
+                                           interpolation=cv2.INTER_NEAREST) for f in deco[n]]
+                            for n, z in (("l", k), ("r", k * DECO_R_ZOOM))}
+    sc = _deco_cache[key]
+    meta = deco["meta"]
+    fi = int(t * 1000 / meta["ms"]) % meta["frames"]
+    ax, ay = meta["l"]["anchor"]
+    paste(img, sc["l"][fi], wx - round(ax * k), wy - round(ay * k))
+    r = sc["r"][fi]
+    paste(img, r, wx + ww - r.shape[1] + round(14 * k), wy + wh - r.shape[0] + round(10 * k))
 
 
 _label_cache = {}
@@ -684,8 +731,9 @@ def main():
     if arg("--filter") is not None:
         s["filter"] = int(arg("--filter"))
     personas = load_personas()
+    adjust_first = False
     if not (snapshot or demo) and not UPLOAD:
-        setup_upload()                # 第一次開：請工作人員貼上照片上傳密語
+        adjust_first = setup_upload()  # 第一次開：請工作人員貼上照片上傳密語，成功後接著調整 QR 位置
     fnames = filter_names(personas)
     rotation = [fnames.index(n) for n in ROTATION if n in fnames] or [0]
     s["filter"] = int(s["filter"]) % len(fnames)
@@ -705,7 +753,19 @@ def main():
         photo.update(phase="countdown", t=time.time() - 2.2)
     elif arg("--photo-phase") == "result":
         photo.update(phase="result", t=time.time(), qr=make_qr("https://example.com/pindou/photo-test", 400))
+    sample_qr = None
+
+    def start_adjust():
+        """QR 位置調整模式：畫面上放一個範例 QR，用方向鍵移動"""
+        nonlocal sample_qr
+        if sample_qr is None:
+            sample_qr = make_qr("https://drive.google.com/pindou-sample", 400)
+        photo.update(phase="adjust", prev=(s["qr_x"], s["qr_y"], s["qr_s"]), qr=None, msg=None,
+                     job=None, pending=False)
+    if adjust_first or arg("--photo-phase") == "adjust":
+        start_adjust()
     background = load_background()
+    deco = load_deco()
     label_until = 0.0
     palettes, luts = {}, {}
 
@@ -800,8 +860,6 @@ def main():
             draw_background(img, background, time.time())
         else:
             img[:] = (235, 206, 160)
-        bw_ = max(3, fw // 160)                            # 拼豆窗格的白色邊
-        img[wy - bw_:wy + wh + bw_, wx - bw_:wx + ww + bw_] = 255
         img[wy:wy + wh, wx:wx + ww] = BOARD
 
         cols = int(s["cols"])
@@ -844,6 +902,9 @@ def main():
                 mosaic = cv2.resize(mosaic, (ww, wh), interpolation=cv2.INTER_LINEAR)
             img[wy:wy + wh, wx:wx + ww] = mosaic
 
+        if deco:
+            draw_deco(img, deco, fw, wx, wy, ww, wh, time.time())
+
         # 濾鏡名稱：只在工作人員切換濾鏡後顯示幾秒（或自動輪播打開時一直顯示）
         if s["auto"] or time.time() < label_until:
             lh = max(18, int((wy - fy) * 0.45))
@@ -876,19 +937,29 @@ def main():
             paste(img, tip, wx + (ww - tip.shape[1]) // 2, wy + (wh + num.shape[0]) // 2 + unit)
         elif photo["phase"] == "flash":
             img = cv2.addWeighted(img, 0.25, np.full_like(img, 255), 0.75, 0)
-        elif photo["phase"] == "result":
-            # 左下角：QR（上傳完成時）或狀態文字
-            qr_size = int(fw * 0.30)
-            qx, qy = fx + int(fw * 0.04), fy + fh - qr_size - int(fh * 0.025)
-            if photo["qr"] is not None:
-                cap_img = text_cache(("qrcap", unit), lambda: text_image(["掃描下載照片", "（7 天內有效）"], int(unit * 0.85)))
-                pad = max(6, qr_size // 20)
+        elif photo["phase"] in ("result", "adjust"):
+            # QR（上傳完成時）或狀態文字，位置和大小由工作人員用 O 鍵調整（存在設定裡）
+            qr_size = max(60, int(fw * s["qr_s"]))
+            cap_img = text_cache(("qrcap", unit), lambda: text_image(["掃描下載照片", "（7 天內有效）"], int(unit * 0.85)))
+            pad = max(6, qr_size // 20)
+            top = cap_img.shape[0] + pad + 8                       # QR 上方要留給說明文字
+            qx = fx + int(fw * s["qr_x"])
+            qy = fy + fh - qr_size - int(fh * 0.025) if s["qr_y"] is None else fy + int(fh * s["qr_y"])
+            qx = min(max(pad, qx), out_w - qr_size - pad)
+            qy = min(max(top, qy), out_h - qr_size - pad)
+            show_qr = sample_qr if photo["phase"] == "adjust" else photo["qr"]
+            if show_qr is not None:
                 img[qy - pad:qy + qr_size + pad, qx - pad:qx + qr_size + pad] = 255
-                paste(img, cv2.resize(photo["qr"], (qr_size, qr_size), interpolation=cv2.INTER_NEAREST), qx, qy)
+                paste(img, cv2.resize(show_qr, (qr_size, qr_size), interpolation=cv2.INTER_NEAREST), qx, qy)
                 paste(img, cap_img, qx + (qr_size - cap_img.shape[1]) // 2, qy - pad - cap_img.shape[0] - 4)
             else:
                 msg = text_cache(("msg", photo["msg"], unit), lambda: text_image((photo["msg"] or "").split("|"), int(unit * 0.8)))  # | 分行
-                paste(img, msg, qx, fy + fh - msg.shape[0] - int(fh * 0.03))
+                paste(img, msg, min(qx, out_w - msg.shape[1]), qy + qr_size - msg.shape[0])
+            if photo["phase"] == "adjust":
+                guide = text_cache(("adjguide", unit), lambda: text_image(
+                    ["調整 QR code 位置（範例）", "方向鍵 或 W A S D：移動", "+ / -：放大 / 縮小",
+                     "Enter：儲存　　Esc：取消"], int(unit * 0.8)))
+                paste(img, guide, fx + (fw - guide.shape[1]) // 2, fy + int(fh * 0.40))
         elif palm and palm.ok:
             hint = text_cache(("hint", unit), lambda: text_image(["張開手掌比 5，倒數拍照"], int(unit * 0.8)))
             paste(img, hint, fx + int(fw * 0.04), fy + fh - hint.shape[0] - int(fh * 0.03))
@@ -900,7 +971,7 @@ def main():
                 "N / P  下一個 / 上一個濾鏡   A  自動輪播 " + ("開" if s["auto"] else "關"),
                 "M  鏡像   R  旋轉   C  切換攝影機   L  補光",
                 "空白鍵  倒數拍照（或對鏡頭張開手掌比 5）" + ("" if palm and palm.ok else "　※手勢辨識未啟用"),
-                "F  全螢幕    H  說明    U  上傳密語    Q  離開",
+                "F  全螢幕    H  說明    U  上傳密語    O  QR 位置    Q  離開",
             ], (20, 20), scale=max(0.6, min(out_w, out_h) / 1100))
 
         if rot:
@@ -918,7 +989,33 @@ def main():
             continue
         cv2.imshow(WIN, img)
 
-        k = cv2.waitKey(1 if still is None else 30) & 0xFF
+        kk = cv2.waitKeyEx(1 if still is None else 30)
+        k = kk & 0xFF
+        if photo["phase"] == "adjust":                    # QR 位置調整模式：按鍵只用來移動 QR
+            if cv2.getWindowProperty(WIN, cv2.WND_PROP_VISIBLE) < 1:
+                break
+            if s["qr_y"] is None:
+                s["qr_y"] = (fh - int(fw * s["qr_s"]) - int(fh * 0.025)) / fh
+            sx, sy = 0.01, 0.01 * fw / fh                 # 每按一下移動版面寬的 1%
+            if kk in KEY_LEFT or k in (ord("a"), ord("A")):
+                s["qr_x"] = max(0.0, s["qr_x"] - sx)
+            elif kk in KEY_RIGHT or k in (ord("d"), ord("D")):
+                s["qr_x"] = min(1 - s["qr_s"], s["qr_x"] + sx)
+            elif kk in KEY_UP or k in (ord("w"), ord("W")):
+                s["qr_y"] = max(0.0, s["qr_y"] - sy)
+            elif kk in KEY_DOWN or k in (ord("s"), ord("S")):
+                s["qr_y"] = min(1 - s["qr_s"] * fw / fh, s["qr_y"] + sy)
+            elif k in (ord("+"), ord("=")):
+                s["qr_s"] = min(0.6, round(s["qr_s"] + 0.02, 2))
+            elif k in (ord("-"), ord("_")):
+                s["qr_s"] = max(0.15, round(s["qr_s"] - 0.02, 2))
+            elif kk in KEY_ENTER:
+                photo.update(phase="idle")
+                save_settings(s)
+            elif k == 27:
+                s["qr_x"], s["qr_y"], s["qr_s"] = photo["prev"]
+                photo.update(phase="idle")
+            continue
         if k in (27, ord("q"), ord("Q")):
             break
         if cv2.getWindowProperty(WIN, cv2.WND_PROP_VISIBLE) < 1:
@@ -959,8 +1056,15 @@ def main():
         elif k in (ord("u"), ord("U")) and not snapshot:
             if s["fullscreen"]:                       # 先離開全螢幕，輸入框才不會被蓋住
                 cv2.setWindowProperty(WIN, cv2.WND_PROP_FULLSCREEN, cv2.WINDOW_NORMAL)
-            setup_upload()
+            ok_key = setup_upload()
             apply_window()
+            if ok_key:
+                start_adjust()                        # 輸入密語後接著調整 QR 位置
+            continue
+        elif k in (ord("o"), ord("O")):
+            if photo["phase"] in ("idle", "result"):
+                start_adjust()
+            continue
         elif k in (ord("c"), ord("C")) and not demo:
             cap.release()
             for step in range(1, 5):  # 往下找下一台可用的攝影機
