@@ -946,7 +946,7 @@ def main():
         elif photo["phase"] in ("result", "adjust"):
             # QR（上傳完成時）或狀態文字，位置和大小由工作人員用 O 鍵調整（存在設定裡）
             qr_size = max(60, int(fw * s["qr_s"]))
-            cap_img = text_cache(("qrcap", unit), lambda: text_image(["掃描下載照片", "（7 天內有效）"], int(unit * 0.85)))
+            cap_img = text_cache(("qrcap", unit), lambda: text_image(["掃描下載照片"], int(unit * 0.85)))
             pad = max(6, qr_size // 20)
             top = cap_img.shape[0] + pad + 8                       # QR 上方要留給說明文字
             qx = fx + int(fw * s["qr_x"])
