@@ -76,7 +76,6 @@ BG_PERIOD = (16.0, 12.0)            # 天空、海飄一趟的秒數（海反方
 DECO_FILES = ("deco_l.png", "deco_r.png", "deco.json")
 DECO_SCALE = 1 / 540       # 一個原始像素 = 版面寬 / 540（1080 寬時是 2×2）
 DECO_R_ZOOM = 1.5          # 泡泡再放大一點
-DECO_L_SPLIT = 136         # deco_l 第 136 列以上是蛋＋一排星星，以下是蛋旁邊的小星星
 # 方向鍵（waitKeyEx 的值：Windows／Mac／Linux）
 KEY_LEFT, KEY_RIGHT = {2424832, 63234, 65361}, {2555904, 63235, 65363}
 KEY_UP, KEY_DOWN = {2490368, 63232, 65362}, {2621440, 63233, 65364}
@@ -216,7 +215,8 @@ def draw_background(img, bg, t):
 # ---------- 裝飾（會動的冰淇淋、星星、泡泡） ----------
 
 def load_deco():
-    """回傳 {"l": [BGRA 每一格], "r": [...], "meta": {...}}；檔案不在就回傳 None"""
+    """回傳 {"l": [BGRA 每一格], "r": [...], "meta": {...}}；檔案不在就回傳 None。
+    12/7 客戶：整張 GIF 逆時針轉 90 度用（直立螢幕）：蛋在下、星星往上排、泡泡的尾巴朝下"""
     paths = [os.path.join(res_dir(), "assets", n) for n in DECO_FILES]
     if not all(os.path.exists(p) for p in paths):
         return None
@@ -226,15 +226,16 @@ def load_deco():
     for name, p in zip("lr", paths[:2]):
         sheet = np.array(Image.open(p).convert("RGBA"))[..., [2, 1, 0, 3]]
         w = meta[name]["w"]
-        out[name] = [sheet[:, i * w:(i + 1) * w].copy() for i in range(meta["frames"])]
+        out[name] = [np.ascontiguousarray(np.rot90(sheet[:, i * w:(i + 1) * w], 1)) for i in range(meta["frames"])]
+    ax, ay = meta["l"]["anchor"]
+    out["egg"] = (ay, meta["l"]["w"] - 1 - ax)      # 蛋中心在轉過的圖裡的位置：(x, y) → (y, 寬-1-x)
     return out
 
 
 _deco_cache = {}
 
 def draw_deco(img, deco, fw, wx, wy, ww, wh, t):
-    """12/7 客戶：蛋在下面、泡泡在上面。
-    蛋的中心對齊拼豆窗格左下角、一排星星沿著下緣、原本在蛋下方的小星星改放到蛋上方；泡泡坐在窗格右上角"""
+    """蛋的中心在拼豆窗格左下角、一排星星沿著左緣往上、蛋旁邊的小星星在蛋右邊；泡泡坐在窗格右上角、尾巴朝下"""
     k = fw * DECO_SCALE
     key = (round(k, 4),)
     if key not in _deco_cache:
@@ -245,15 +246,10 @@ def draw_deco(img, deco, fw, wx, wy, ww, wh, t):
     sc = _deco_cache[key]
     meta = deco["meta"]
     fi = int(t * 1000 / meta["ms"]) % meta["frames"]
-    ax, ay = meta["l"]["anchor"]
-    lf = sc["l"][fi]
-    cut = round(DECO_L_SPLIT * k)
-    bx, by = wx - round(ax * k), wy + wh - round(30 * k)      # 蛋的中心在窗格左下角略高處（甜筒尖才不會超出螢幕）
-    paste(img, lf[:cut], bx, by - round(ay * k))                # 蛋＋一排星星
-    side = lf[cut:]                                             # 小星星：原本在蛋下方 → 放到蛋上方（上下對稱）
-    paste(img, side, bx, by - round((meta["l"]["h"] - ay) * k))
+    ex, ey = deco["egg"]
+    paste(img, sc["l"][fi], wx - round(ex * k), wy + wh - round(40 * k) - round(ey * k))
     r = sc["r"][fi]
-    paste(img, r, wx + ww - r.shape[1] + round(14 * k), max(0, wy - round(r.shape[0] * 0.35)))
+    paste(img, r, wx + ww - r.shape[1] + round(14 * k), max(0, wy - round(r.shape[0] * 0.6)))
 
 
 _label_cache = {}
