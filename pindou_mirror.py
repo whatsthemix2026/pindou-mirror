@@ -61,7 +61,7 @@ def app_dir():
 SETTINGS = os.path.join(app_dir(), "pindou_settings.json")
 DEFAULTS = {"cols": 40, "brand": 0, "mirror": True, "rotate": 0, "camera": 0, "fullscreen": True, "boost": True,
             "filter": 0, "auto": False,
-            "qr_x": 0.04, "qr_y": None, "qr_s": 0.30}   # QR 左上角（9:16 版面寬／高的比例；qr_y=None＝貼齊下方）與大小（版面寬的比例）
+            "qr_x": 0.66, "qr_y": None, "qr_s": 0.30, "layout": 2}   # QR 左上角（9:16 版面寬／高的比例；qr_y=None＝貼齊下方）與大小（版面寬的比例）
 AUTO_SECONDS = 30
 # 可切換的濾鏡（N / P）。11/26 客戶：不再自動輪播，每次開啟固定用第一個（原色）
 ROTATION = ["原色", "浪漫曇阿鵝", "沙漠好奇浣熊"]
@@ -75,7 +75,8 @@ BG_PERIOD = (16.0, 12.0)            # 天空、海飄一趟的秒數（海反方
 # 裝飾（12/6 客戶：UntitledArtwork1.gif，tools/make_deco.py 拆成左上冰淇淋＋星星、右下泡泡兩塊）
 DECO_FILES = ("deco_l.png", "deco_r.png", "deco.json")
 DECO_SCALE = 1 / 540       # 一個原始像素 = 版面寬 / 540（1080 寬時是 2×2）
-DECO_R_ZOOM = 1.5          # 右下泡泡再放大一點
+DECO_R_ZOOM = 1.5          # 泡泡再放大一點
+DECO_L_SPLIT = 136         # deco_l 第 136 列以上是蛋＋一排星星，以下是蛋旁邊的小星星
 # 方向鍵（waitKeyEx 的值：Windows／Mac／Linux）
 KEY_LEFT, KEY_RIGHT = {2424832, 63234, 65361}, {2555904, 63235, 65363}
 KEY_UP, KEY_DOWN = {2490368, 63232, 65362}, {2621440, 63233, 65364}
@@ -94,8 +95,11 @@ def load_settings():
     s = dict(DEFAULTS)
     try:
         with open(SETTINGS, encoding="utf-8") as f:
-            s.update({k: v for k, v in json.load(f).items() if k in DEFAULTS})
-    except (OSError, ValueError):
+            saved = json.load(f)
+        s.update({k: v for k, v in saved.items() if k in DEFAULTS})
+        if saved.get("layout", 1) < DEFAULTS["layout"]:   # 舊版設定：QR 預設在左下，現在左下有蛋 → 改回新的預設位置
+            s.update(qr_x=DEFAULTS["qr_x"], qr_y=None, qr_s=DEFAULTS["qr_s"], layout=DEFAULTS["layout"])
+    except (OSError, ValueError, AttributeError):
         pass
     return s
 
@@ -229,7 +233,8 @@ def load_deco():
 _deco_cache = {}
 
 def draw_deco(img, deco, fw, wx, wy, ww, wh, t):
-    """冰淇淋中心對齊拼豆窗格左上角、星星沿著上緣；泡泡貼在窗格右下角"""
+    """12/7 客戶：蛋在下面、泡泡在上面。
+    蛋的中心對齊拼豆窗格左下角、一排星星沿著下緣、原本在蛋下方的小星星改放到蛋上方；泡泡坐在窗格右上角"""
     k = fw * DECO_SCALE
     key = (round(k, 4),)
     if key not in _deco_cache:
@@ -241,9 +246,14 @@ def draw_deco(img, deco, fw, wx, wy, ww, wh, t):
     meta = deco["meta"]
     fi = int(t * 1000 / meta["ms"]) % meta["frames"]
     ax, ay = meta["l"]["anchor"]
-    paste(img, sc["l"][fi], wx - round(ax * k), wy - round(ay * k))
+    lf = sc["l"][fi]
+    cut = round(DECO_L_SPLIT * k)
+    bx, by = wx - round(ax * k), wy + wh - round(30 * k)      # 蛋的中心在窗格左下角略高處（甜筒尖才不會超出螢幕）
+    paste(img, lf[:cut], bx, by - round(ay * k))                # 蛋＋一排星星
+    side = lf[cut:]                                             # 小星星：原本在蛋下方 → 放到蛋上方（上下對稱）
+    paste(img, side, bx, by - round((meta["l"]["h"] - ay) * k))
     r = sc["r"][fi]
-    paste(img, r, wx + ww - r.shape[1] + round(14 * k), wy + wh - r.shape[0] + round(10 * k))
+    paste(img, r, wx + ww - r.shape[1] + round(14 * k), max(0, wy - round(r.shape[0] * 0.35)))
 
 
 _label_cache = {}
@@ -962,7 +972,7 @@ def main():
                 paste(img, guide, fx + (fw - guide.shape[1]) // 2, fy + int(fh * 0.40))
         elif palm and palm.ok:
             hint = text_cache(("hint", unit), lambda: text_image(["張開手掌比 5，倒數拍照"], int(unit * 0.8)))
-            paste(img, hint, fx + int(fw * 0.04), fy + fh - hint.shape[0] - int(fh * 0.03))
+            paste(img, hint, fx + fw - hint.shape[1] - int(fw * 0.04), fy + fh - hint.shape[0] - int(fh * 0.03))  # 右下（左下有蛋）
 
         if show_help or time.time() < help_until:
             img = put_text_cjk(img, [
