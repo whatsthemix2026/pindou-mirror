@@ -49,6 +49,7 @@ jobs:
           path: |
             PindouMirror-mac-${{ matrix.arch }}.zip
             README.txt
+            docs/按鍵說明.png
             snap_mac.png
 
   windows:
@@ -75,5 +76,6 @@ jobs:
           path: |
             dist/PindouMirror.exe
             README.txt
+            docs/按鍵說明.png
             snap_win.png
 

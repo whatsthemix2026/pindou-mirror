@@ -1,4 +1,4 @@
-"""產生工作人員用的按鍵說明圖（A4 橫式，200dpi），輸出 dist/按鍵說明.png"""
+"""產生工作人員用的按鍵說明圖（A4 橫式，200dpi），輸出 dist/按鍵說明.png，並複製一份到 docs/（進 git，GitHub 打包 Mac 版時一起放進下載檔）"""
 import os
 
 from PIL import Image, ImageDraw, ImageFont
@@ -113,4 +113,5 @@ for bullet, t in notes:
 
 os.makedirs(os.path.dirname(OUT), exist_ok=True)
 img.save(OUT, dpi=(200, 200))
+img.save(os.path.join(ROOT, "docs", "按鍵說明.png"), dpi=(200, 200))
 print("saved", OUT, img.size, "right column bottom", ny, "limit", H - 70)
