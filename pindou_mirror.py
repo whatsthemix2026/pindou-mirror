@@ -68,10 +68,7 @@ ROTATION = ["原色", "浪漫曇阿鵝", "沙漠好奇浣熊"]
 FILTER_LABEL_SECONDS = 3   # 工作人員按 N / P / A 後，上方顯示濾鏡名稱幾秒
 
 # 背景：測驗網站的封面天空（11/26 客戶：取代粉紅外框和阿鵝），雲和海左右慢慢飄，跟網站封面一樣
-BG_FILE = os.path.join("assets", "cover_bg.png")
-BG_SPLIT = 0.608           # 圖片上方 60.8% 是天空、下面是海（同網站 .cover-sky / .cover-sea）
-BG_ZOOM, BG_DRIFT = 1.06, 0.022     # 放大 6%，左右各飄 2.2%
-BG_PERIOD = (16.0, 12.0)            # 天空、海飄一趟的秒數（海反方向）
+SKY_BGR = (245, 224, 168)   # 背景：網站封面最上面的天空藍 #A8E0F5（12/13 客戶：不要會動的雲，雲拿掉）
 # 裝飾（12/6 客戶：UntitledArtwork1.gif，tools/make_deco.py 拆成左上冰淇淋＋星星、右下泡泡兩塊）
 DECO_FILES = ("deco_l.png", "deco_r.png", "deco.json")
 DECO_SCALE = 1 / 540       # 一個原始像素 = 版面寬 / 540（1080 寬時是 2×2）
@@ -175,42 +172,6 @@ def filter_subset(rgb, fi, personas):
             sub = np.append(sub, darkest)
     sub = np.unique(sub)
     return sub if len(sub) >= 2 else np.arange(len(rgb))
-
-# ---------- 背景（網站封面的天空與海） ----------
-
-def load_background():
-    p = os.path.join(res_dir(), BG_FILE)
-    if not os.path.exists(p):
-        return None
-    from PIL import Image
-    return np.array(Image.open(p).convert("RGB"))[..., ::-1].copy()   # BGR
-
-
-_bg_cache = {}
-
-def draw_background(img, bg, t):
-    """把封面背景鋪滿整個畫面（等比放大裁切），天空和海各自左右飄"""
-    H, W = img.shape[:2]
-    key = (W, H)
-    if key not in _bg_cache:
-        _bg_cache.clear()
-        bh, bw = bg.shape[:2]
-        k = max(W / bw, H / bh) * BG_ZOOM
-        big = cv2.resize(bg, (int(bw * k) + 2, int(bh * k) + 2), interpolation=cv2.INTER_NEAREST)
-        _bg_cache[key] = big
-    big = _bg_cache[key]
-    BH, BW = big.shape[:2]
-    ox, oy = (BW - W) // 2, (BH - H) // 2
-    split = min(H, max(0, int(BH * BG_SPLIT) - oy))
-    import math
-    for (y0, y1), period, sign in (((0, split), BG_PERIOD[0], 1), ((split, H), BG_PERIOD[1], -1)):
-        if y1 <= y0:
-            continue
-        e = (1 - math.cos(math.pi * ((t / period) % 2))) / 2       # 0→1→0，像 CSS ease-in-out alternate
-        dx = int(round(sign * (e * 2 - 1) * BG_DRIFT * W))
-        x = max(0, min(BW - W, ox + dx))
-        img[y0:y1] = big[oy + y0:oy + y1, x:x + W]
-
 
 # ---------- 裝飾（會動的冰淇淋、星星、泡泡） ----------
 
@@ -770,7 +731,6 @@ def main():
                      job=None, pending=False)
     if adjust_first or arg("--photo-phase") == "adjust":
         start_adjust()
-    background = load_background()
     deco = load_deco()
     label_until = 0.0
     palettes, luts = {}, {}
@@ -862,10 +822,7 @@ def main():
         bg_col = (58, 36, 16)                              # 標籤底色（深藍）
 
         img = np.empty((out_h, out_w, 3), np.uint8)
-        if background is not None:
-            draw_background(img, background, time.time())
-        else:
-            img[:] = (235, 206, 160)
+        img[:] = SKY_BGR
         img[wy:wy + wh, wx:wx + ww] = BOARD
 
         cols = int(s["cols"])
