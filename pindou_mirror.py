@@ -9,6 +9,7 @@
   C         切換攝影機
   F         全螢幕開關
   L         自動補光開關（展場偏暗時讓顏色不灰）
+  V         背景音樂開關（網站首頁的音樂，預設開）
   N / P     下一個 / 上一個濾鏡
   A         濾鏡自動輪播開關（預設關，固定原色）
   H         顯示 / 隱藏操作說明
@@ -61,7 +62,8 @@ def app_dir():
 SETTINGS = os.path.join(app_dir(), "pindou_settings.json")
 DEFAULTS = {"cols": 40, "brand": 0, "mirror": True, "rotate": 0, "camera": 0, "fullscreen": True, "boost": True,
             "filter": 0, "auto": False,
-            "qr_x": 0.66, "qr_y": None, "qr_s": 0.30, "layout": 2}   # QR 左上角（9:16 版面寬／高的比例；qr_y=None＝貼齊下方）與大小（版面寬的比例）
+            "qr_x": 0.03, "qr_y": 0.05, "qr_s": 0.30, "layout": 3,   # QR 左上角（9:16 版面寬／高的比例；qr_y=None＝貼齊下方）與大小（版面寬的比例）；12/14 客戶：QR 改到左上角
+            "music": True}   # 背景音樂（網站首頁音樂）開關
 AUTO_SECONDS = 30
 # 可切換的濾鏡（N / P）。11/26 客戶：不再自動輪播，每次開啟固定用第一個（原色）
 ROTATION = ["原色", "浪漫曇阿鵝", "沙漠好奇浣熊"]
@@ -71,6 +73,7 @@ FILTER_LABEL_SECONDS = 3   # 工作人員按 N / P / A 後，上方顯示濾鏡�
 SKY_BGR = (245, 224, 168)   # 背景：網站封面最上面的天空藍 #A8E0F5（12/13 客戶：不要會動的雲，雲拿掉）
 # 裝飾（12/6 客戶：UntitledArtwork1.gif，tools/make_deco.py 拆成左上冰淇淋＋星星、右下泡泡兩塊）
 DECO_FILES = ("deco_l.png", "deco_r.png", "deco.json")
+BGM_FILE = "bgm.mp3"       # 背景音樂：測驗網站首頁的音樂（bgm-title.mp3），無限循環；V 鍵開關
 DECO_SCALE = 1 / 540       # 一個原始像素 = 版面寬 / 540（1080 寬時是 2×2）
 DECO_R_ZOOM = 1.5          # 泡泡再放大一點
 # 方向鍵（waitKeyEx 的值：Windows／Mac／Linux）
@@ -87,14 +90,38 @@ RESULT_SECONDS = 30    # QR code（或失敗訊息）出現後顯示的秒數
 UPLOAD_WAIT = 45       # 上傳最多等這麼久，超過就回到待機（照片仍在本機）
 PHOTO_DIR = "photos"   # 照片存在 app_dir() 底下
 
+class Music:
+    """背景音樂（pygame.mixer）。沒有音效裝置或缺套件時安靜略過，不影響拼豆畫面。"""
+    def __init__(self):
+        self.ok = False
+        try:
+            os.environ.setdefault("PYGAME_HIDE_SUPPORT_PROMPT", "1")
+            import pygame
+            pygame.mixer.init()
+            pygame.mixer.music.load(os.path.join(res_dir(), "assets", BGM_FILE))
+            pygame.mixer.music.set_volume(0.6)
+            self.mixer = pygame.mixer
+            self.ok = True
+        except Exception as e:
+            print("music off:", e)
+
+    def set(self, on):
+        if not self.ok:
+            return
+        if on:
+            self.mixer.music.play(loops=-1)
+        else:
+            self.mixer.music.stop()
+
+
 def load_settings():
     s = dict(DEFAULTS)
     try:
         with open(SETTINGS, encoding="utf-8") as f:
             saved = json.load(f)
         s.update({k: v for k, v in saved.items() if k in DEFAULTS})
-        if saved.get("layout", 1) < DEFAULTS["layout"]:   # 舊版設定：QR 預設在左下，現在左下有蛋 → 改回新的預設位置
-            s.update(qr_x=DEFAULTS["qr_x"], qr_y=None, qr_s=DEFAULTS["qr_s"], layout=DEFAULTS["layout"])
+        if saved.get("layout", 1) < DEFAULTS["layout"]:   # 舊版設定的 QR 位置 → 改成新的預設位置（左上角）
+            s.update(qr_x=DEFAULTS["qr_x"], qr_y=DEFAULTS["qr_y"], qr_s=DEFAULTS["qr_s"], layout=DEFAULTS["layout"])
     except (OSError, ValueError, AttributeError):
         pass
     return s
@@ -690,6 +717,12 @@ def main():
     if "--checknet" in sys.argv:
         print("checknet", check_key(DEFAULT_UPLOAD_URL, "ci-wrong-key"), flush=True)
         return
+    if "--checkmusic" in sys.argv:            # 測試用：打包版能不能載入並播放背景音樂
+        mu = Music()
+        mu.set(True)
+        time.sleep(1.5)
+        print("checkmusic", mu.ok and mu.mixer.music.get_busy(), flush=True)
+        return
 
     s = load_settings()
     if snapshot:
@@ -732,6 +765,9 @@ def main():
     if adjust_first or arg("--photo-phase") == "adjust":
         start_adjust()
     deco = load_deco()
+    music = Music() if not snapshot else None    # 測試截圖時不放音樂
+    if music:
+        music.set(s["music"])
     label_until = 0.0
     palettes, luts = {}, {}
 
@@ -932,7 +968,7 @@ def main():
                 f"{APP}　{BRANDS[s['brand']][0]}　濾鏡：{fnames[s['filter']]}（{ncolors} 色）　豆子 {cols} 顆寬",
                 "+ / -  豆子變多 / 變少      B  切換品牌",
                 "N / P  下一個 / 上一個濾鏡   A  自動輪播 " + ("開" if s["auto"] else "關"),
-                "M  鏡像   R  旋轉   C  切換攝影機   L  補光",
+                "M  鏡像   R  旋轉   C  切換攝影機   L  補光   V  音樂 " + ("開" if s["music"] else "關"),
                 "空白鍵  倒數拍照（或對鏡頭張開手掌比 5）" + ("" if palm and palm.ok else "　※手勢辨識未啟用"),
                 "F  全螢幕    H  說明    U  上傳密語    O  QR 位置    Q  離開",
             ], (20, 20), scale=max(0.6, min(out_w, out_h) / 1100))
@@ -1011,6 +1047,10 @@ def main():
             s["rotate"] = (rot + 1) % 4
         elif k in (ord("l"), ord("L")):
             s["boost"] = not s["boost"]
+        elif k in (ord("v"), ord("V")):
+            s["music"] = not s["music"]
+            if music:
+                music.set(s["music"])
         elif k in (ord("h"), ord("H")):
             show_help = not show_help
         elif k in (ord("f"), ord("F")):
