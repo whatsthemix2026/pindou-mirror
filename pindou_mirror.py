@@ -62,7 +62,7 @@ def app_dir():
 SETTINGS = os.path.join(app_dir(), "pindou_settings.json")
 DEFAULTS = {"cols": 40, "brand": 0, "mirror": True, "rotate": 0, "camera": 0, "fullscreen": True, "boost": True,
             "filter": 0, "auto": False,
-            "qr_x": 0.03, "qr_y": 0.05, "qr_s": 0.30, "layout": 3,   # QR 左上角（9:16 版面寬／高的比例；qr_y=None＝貼齊下方）與大小（版面寬的比例）；12/14 客戶：QR 改到左上角
+            "qr_x": 0.22, "qr_y": 0.14, "qr_s": 0.30, "layout": 4,   # QR 左上角（9:16 版面寬／高的比例；qr_y=None＝貼齊下方）與大小（版面寬的比例）；12/14 客戶：QR 改到左上角；12/17：再往拼豆窗格裡面靠，免得被實體邊框擋住
             "music": True}   # 背景音樂（網站首頁音樂）開關
 AUTO_SECONDS = 30
 # 可切換的濾鏡（N / P）。11/26 客戶：不再自動輪播，每次開啟固定用第一個（原色）
@@ -223,7 +223,7 @@ def load_deco():
 _deco_cache = {}
 
 def draw_deco(img, deco, fw, wx, wy, ww, wh, t):
-    """蛋的中心在拼豆窗格左下角、一排星星沿著左緣往上、蛋旁邊的小星星在蛋右邊；泡泡坐在窗格右上角、尾巴朝下"""
+    """蛋的中心在拼豆窗格左下角、一排星星沿著左緣往上、蛋旁邊的小星星在蛋右邊；泡泡在窗格內的右上角、尾巴朝下"""
     k = fw * DECO_SCALE
     key = (round(k, 4),)
     if key not in _deco_cache:
@@ -237,7 +237,8 @@ def draw_deco(img, deco, fw, wx, wy, ww, wh, t):
     ex, ey = deco["egg"]
     paste(img, sc["l"][fi], wx - round(ex * k), wy + wh - round(40 * k) - round(ey * k))
     r = sc["r"][fi]
-    paste(img, r, wx + ww - r.shape[1] + round(14 * k), max(0, wy - round(r.shape[0] * 0.6)))
+    # 12/17 客戶：泡泡整個放進拼豆窗格裡（原本凸出右上角，會被實體邊框擋住）
+    paste(img, r, wx + ww - r.shape[1] - round(20 * k), wy + round(16 * k))
 
 
 _label_cache = {}
